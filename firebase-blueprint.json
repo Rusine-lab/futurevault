@@ -1,0 +1,466 @@
+{
+  "entities": {
+    "ProjectSettings": {
+      "title": "ProjectSettings",
+      "description": "Global FUTUREVAULT project parameters and authoritative collective totals.",
+      "type": "object",
+      "properties": {
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "tagline": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "startMonth": { "type": "string", "pattern": "^2027-01$" },
+        "endMonth": { "type": "string", "pattern": "^2028-12$" },
+        "minimumMonthlyContribution": { "type": "number" },
+        "currency": { "type": "string", "enum": ["RWF"] },
+        "maxMembers": { "type": "number" },
+        "maxAdmins": { "type": "number" },
+        "totalApprovedBalance": { "type": "number" },
+        "totalApprovedCount": { "type": "number" },
+        "totalRegisteredMembers": { "type": "number" },
+        "initialized": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": [
+        "projectName",
+        "className",
+        "tagline",
+        "startMonth",
+        "endMonth",
+        "minimumMonthlyContribution",
+        "currency",
+        "maxMembers",
+        "maxAdmins",
+        "totalApprovedBalance",
+        "totalApprovedCount",
+        "totalRegisteredMembers",
+        "initialized",
+        "updatedAt",
+        "updatedByUid"
+      ]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user identity mapping to member or administrator profile without passwords.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "accountType": { "type": "string", "enum": ["MEMBER", "ADMIN"] },
+        "linkedMemberId": { "type": "string", "maxLength": 16 },
+        "linkedMemberNumber": { "type": "number" },
+        "linkedAdminRole": {
+          "type": "string",
+          "enum": [
+            "",
+            "Project Manager",
+            "Assistant Project Manager",
+            "Secretary",
+            "Dean of Finance",
+            "Financial Auditor"
+          ]
+        },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "accountType", "status", "createdAt", "updatedAt"]
+    },
+    "Administrator": {
+      "title": "Administrator",
+      "description": "One of the five authorized administrator seats for FUTUREVAULT.",
+      "type": "object",
+      "properties": {
+        "slotId": {
+          "type": "string",
+          "enum": ["slot_pm", "slot_apm", "slot_secretary", "slot_dean_finance", "slot_auditor"]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "Project Manager",
+            "Assistant Project Manager",
+            "Secretary",
+            "Dean of Finance",
+            "Financial Auditor"
+          ]
+        },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["INVITED", "ACTIVE", "SUSPENDED"] },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slotId", "role", "fullName", "email", "uid", "status", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "AdminUidIndex": {
+      "title": "AdminUidIndex",
+      "description": "Authoritative UID-to-role lookup index used by Firestore Security Rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "slotId": {
+          "type": "string",
+          "enum": ["slot_pm", "slot_apm", "slot_secretary", "slot_dean_finance", "slot_auditor"]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "Project Manager",
+            "Assistant Project Manager",
+            "Secretary",
+            "Dean of Finance",
+            "Financial Auditor"
+          ]
+        },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "slotId", "role", "email", "fullName", "status", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Registered Class S5MS2A member record (M01 through M45).",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "pattern": "^M(0[1-9]|[1-3][0-9]|4[0-5])$" },
+        "memberNumber": { "type": "number" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "accountStatus": { "type": "string", "enum": ["INVITED", "ACTIVE", "SUSPENDED"] },
+        "totalApprovedContributions": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "memberId",
+        "memberNumber",
+        "fullName",
+        "email",
+        "phone",
+        "uid",
+        "accountStatus",
+        "totalApprovedContributions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberUidIndex": {
+      "title": "MemberUidIndex",
+      "description": "Authoritative UID-to-memberId lookup index for member ownership verification.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberId": { "type": "string", "pattern": "^M(0[1-9]|[1-3][0-9]|4[0-5])$" },
+        "memberNumber": { "type": "number" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "memberId", "memberNumber", "email", "fullName", "status", "updatedAt"]
+    },
+    "ContributionRequest": {
+      "title": "ContributionRequest",
+      "description": "Member-submitted record claiming off-platform cash/transfer handover awaiting Project Manager verification.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "memberId": { "type": "string", "pattern": "^M(0[1-9]|[1-3][0-9]|4[0-5])$" },
+        "memberNumber": { "type": "number" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amountRwf": { "type": "number" },
+        "contributionMonth": { "type": "string", "pattern": "^202[78]-(0[1-9]|1[0-2])$" },
+        "handoverDate": { "type": "string", "pattern": "^202[6-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "reference": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedByRole": { "type": "string", "maxLength": 64 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "memberId",
+        "memberNumber",
+        "memberName",
+        "memberUid",
+        "amountRwf",
+        "contributionMonth",
+        "handoverDate",
+        "reference",
+        "description",
+        "status",
+        "rejectionReason",
+        "reviewedByUid",
+        "reviewedByName",
+        "reviewedByRole",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApprovedContribution": {
+      "title": "ApprovedContribution",
+      "description": "Immutable ledger record created atomically 1:1 upon Project Manager approval.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "memberId": { "type": "string", "pattern": "^M(0[1-9]|[1-3][0-9]|4[0-5])$" },
+        "memberNumber": { "type": "number" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amountRwf": { "type": "number" },
+        "contributionMonth": { "type": "string", "pattern": "^202[78]-(0[1-9]|1[0-2])$" },
+        "handoverDate": { "type": "string", "pattern": "^202[6-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+        "reference": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "approvedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approvedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "approvedByRole": { "type": "string", "enum": ["Project Manager"] },
+        "approvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "memberId",
+        "memberNumber",
+        "memberName",
+        "memberUid",
+        "amountRwf",
+        "contributionMonth",
+        "handoverDate",
+        "reference",
+        "description",
+        "approvedByUid",
+        "approvedByName",
+        "approvedByRole",
+        "approvedAt"
+      ]
+    },
+    "MonthlySummary": {
+      "title": "MonthlySummary",
+      "description": "Collective financial summary for a single month (2027-01 to 2028-12).",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "pattern": "^202[78]-(0[1-9]|1[0-2])$" },
+        "totalApproved": { "type": "number" },
+        "contributionCount": { "type": "number" },
+        "paidCount": { "type": "number" },
+        "partiallyPaidCount": { "type": "number" },
+        "unpaidCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "monthKey",
+        "totalApproved",
+        "contributionCount",
+        "paidCount",
+        "partiallyPaidCount",
+        "unpaidCount",
+        "updatedAt"
+      ]
+    },
+    "MonthlyMemberStatus": {
+      "title": "MonthlyMemberStatus",
+      "description": "Per-member approved contribution sum and compliance status for a given month.",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "pattern": "^202[78]-(0[1-9]|1[0-2])$" },
+        "memberId": { "type": "string", "pattern": "^M(0[1-9]|[1-3][0-9]|4[0-5])$" },
+        "memberNumber": { "type": "number" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberUid": { "type": "string", "maxLength": 128 },
+        "approvedTotal": { "type": "number" },
+        "requestCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["UNPAID", "PARTIALLY_PAID", "PAID"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "monthKey",
+        "memberId",
+        "memberNumber",
+        "memberName",
+        "memberUid",
+        "approvedTotal",
+        "requestCount",
+        "status",
+        "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification delivered to a member or administrator.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientMemberId": { "type": "string", "maxLength": 16 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "type": { "type": "string", "enum": ["SUBMISSION", "APPROVED", "REJECTED", "SYSTEM", "REMINDER"] },
+        "relatedRequestId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "notificationId",
+        "recipientUid",
+        "recipientMemberId",
+        "title",
+        "message",
+        "type",
+        "relatedRequestId",
+        "read",
+        "createdAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative and financial audit event log.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "logId",
+        "action",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "targetType",
+        "targetId",
+        "summary",
+        "details",
+        "createdAt"
+      ]
+    },
+    "RegistrationStatus": {
+      "title": "RegistrationStatus",
+      "description": "Public non-PII flag indicating whether Class S5MS2A sign-up is open (fewer than 45 members).",
+      "type": "object",
+      "properties": {
+        "registeredCount": { "type": "number" },
+        "maxMembers": { "type": "number" },
+        "isOpen": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["registeredCount", "maxMembers", "isOpen", "updatedAt"]
+    },
+    "SignupRequest": {
+      "title": "SignupRequest",
+      "description": "Self-registration request submitted by a verified user awaiting Project Manager approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "assignedMemberId": { "type": "string", "maxLength": 16 },
+        "assignedMemberNumber": { "type": "number" },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedByRole": { "type": "string", "maxLength": 64 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "fullName",
+        "phone",
+        "note",
+        "status",
+        "assignedMemberId",
+        "assignedMemberNumber",
+        "rejectionReason",
+        "reviewedByUid",
+        "reviewedByName",
+        "reviewedByRole",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/project_settings/{settingsId}": {
+      "schema": { "$ref": "#/entities/ProjectSettings" },
+      "description": "Authoritative FUTUREVAULT settings and collective approved totals (document ID: current)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "PII-protected user account profiles keyed by Firebase Auth UID."
+    },
+    "/administrators/{slotId}": {
+      "schema": { "$ref": "#/entities/Administrator" },
+      "description": "Exactly five authorized administrator position documents."
+    },
+    "/admin_uids/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUidIndex" },
+      "description": "Server-verifiable UID-to-administrator-role index."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Registered Class S5MS2A members (M01 through M45)."
+    },
+    "/member_uids/{userId}": {
+      "schema": { "$ref": "#/entities/MemberUidIndex" },
+      "description": "UID-to-memberId index linking Firebase Auth accounts to member slots."
+    },
+    "/contribution_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ContributionRequest" },
+      "description": "Member contribution claims awaiting Project Manager review."
+    },
+    "/approved_contributions/{requestId}": {
+      "schema": { "$ref": "#/entities/ApprovedContribution" },
+      "description": "Immutable 1:1 approved financial ledger records."
+    },
+    "/monthly_summaries/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlySummary" },
+      "description": "Monthly collective contribution aggregates (2027-01 through 2028-12)."
+    },
+    "/monthly_summaries/{monthKey}/member_statuses/{memberId}": {
+      "schema": { "$ref": "#/entities/MonthlyMemberStatus" },
+      "description": "Monthly contribution sum and payment compliance status per member."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Member and administrator notification feed."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail recording approvals, rejections, and admin updates."
+    },
+    "/registration_status/{statusId}": {
+      "schema": { "$ref": "#/entities/RegistrationStatus" },
+      "description": "Public non-PII counter tracking open slots against the 45-member cap (doc ID: current)."
+    },
+    "/signup_requests/{userId}": {
+      "schema": { "$ref": "#/entities/SignupRequest" },
+      "description": "Verified member sign-up applications awaiting administrator approval."
+    }
+  }
+}

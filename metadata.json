@@ -1,0 +1,6 @@
+{
+  "name": "FUTUREVAULT",
+  "description": "Financial record-keeping and contribution monitoring platform for Class S5MS2A (Jan 2027 – Dec 2028). Your Contributions. Our Progress. One Shared Vision.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

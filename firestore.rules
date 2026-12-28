@@ -1,0 +1,814 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Helper Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMemberId(id) {
+      return id is string && id.matches('^M(0[1-9]|[1-3][0-9]|4[0-5])$');
+    }
+
+    function isValidSlotId(id) {
+      return id in ['slot_pm', 'slot_apm', 'slot_secretary', 'slot_dean_finance', 'slot_auditor'];
+    }
+
+    function isValidAdminRole(role) {
+      return role in [
+        'Project Manager',
+        'Assistant Project Manager',
+        'Secretary',
+        'Dean of Finance',
+        'Financial Auditor'
+      ];
+    }
+
+    function isValidMonthKey(key) {
+      return key is string && key.matches('^202[78]-(0[1-9]|1[0-2])$');
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string && dateStr.matches('^202[6-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 160 && email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    // Runtime-bootstrapped initial Project Manager (requires verified email)
+    function isBootstrappedPM() {
+      return isVerified() && request.auth.token.email == 'sir0rusine0luc@gmail.com';
+    }
+
+    function adminIndexPath(uid) {
+      return /databases/$(database)/documents/admin_uids/$(uid);
+    }
+
+    function hasActiveAdminIndex() {
+      return isVerified()
+        && exists(adminIndexPath(request.auth.uid))
+        && get(adminIndexPath(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function isAdmin() {
+      return isBootstrappedPM() || hasActiveAdminIndex();
+    }
+
+    function isProjectManager() {
+      return isBootstrappedPM()
+        || (hasActiveAdminIndex() && get(adminIndexPath(request.auth.uid)).data.role == 'Project Manager');
+    }
+
+    function memberIndexPath(uid) {
+      return /databases/$(database)/documents/member_uids/$(uid);
+    }
+
+    function isActiveMember() {
+      return isVerified()
+        && exists(memberIndexPath(request.auth.uid))
+        && get(memberIndexPath(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function myMemberId() {
+      return get(memberIndexPath(request.auth.uid)).data.memberId;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Pillar 2)
+    // -------------------------------------------------------------------------
+    function isValidProjectSettings(d) {
+      return d.keys().hasAll([
+          'projectName', 'className', 'tagline', 'startMonth', 'endMonth',
+          'minimumMonthlyContribution', 'currency', 'maxMembers', 'maxAdmins',
+          'totalApprovedBalance', 'totalApprovedCount', 'totalRegisteredMembers',
+          'initialized', 'updatedAt', 'updatedByUid'
+        ])
+        && d.keys().hasOnly([
+          'projectName', 'className', 'tagline', 'startMonth', 'endMonth',
+          'minimumMonthlyContribution', 'currency', 'maxMembers', 'maxAdmins',
+          'totalApprovedBalance', 'totalApprovedCount', 'totalRegisteredMembers',
+          'initialized', 'updatedAt', 'updatedByUid'
+        ])
+        && d.projectName is string && d.projectName.size() >= 1 && d.projectName.size() <= 64
+        && d.className is string && d.className.size() >= 1 && d.className.size() <= 32
+        && d.tagline is string && d.tagline.size() >= 1 && d.tagline.size() <= 160
+        && d.startMonth == '2027-01'
+        && d.endMonth == '2028-12'
+        && d.minimumMonthlyContribution is number && d.minimumMonthlyContribution == 2000
+        && d.currency == 'RWF'
+        && d.maxMembers is number && d.maxMembers == 45
+        && d.maxAdmins is number && d.maxAdmins == 5
+        && d.totalApprovedBalance is number && d.totalApprovedBalance >= 0
+        && d.totalApprovedCount is number && d.totalApprovedCount >= 0
+        && d.totalRegisteredMembers is number && d.totalRegisteredMembers >= 0 && d.totalRegisteredMembers <= 45
+        && d.initialized is bool
+        && d.updatedAt is timestamp
+        && d.updatedByUid is string && d.updatedByUid.size() >= 1 && d.updatedByUid.size() <= 128;
+    }
+
+    function isValidUserAccount(d) {
+      return d.keys().hasAll([
+          'uid', 'email', 'fullName', 'accountType', 'status', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'email', 'fullName', 'accountType', 'linkedMemberId',
+          'linkedMemberNumber', 'linkedAdminRole', 'status', 'createdAt', 'updatedAt'
+        ])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && isValidEmail(d.email)
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.accountType in ['MEMBER', 'ADMIN']
+        && (!('linkedMemberId' in d) || d.linkedMemberId == '' || isValidMemberId(d.linkedMemberId))
+        && (!('linkedMemberNumber' in d) || (d.linkedMemberNumber is number && d.linkedMemberNumber >= 0 && d.linkedMemberNumber <= 45))
+        && (!('linkedAdminRole' in d) || d.linkedAdminRole == '' || isValidAdminRole(d.linkedAdminRole))
+        && d.status in ['ACTIVE', 'SUSPENDED']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAdministrator(d) {
+      return d.keys().hasAll([
+          'slotId', 'role', 'fullName', 'email', 'uid', 'status', 'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'slotId', 'role', 'fullName', 'email', 'uid', 'status', 'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidSlotId(d.slotId)
+        && isValidAdminRole(d.role)
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && isValidEmail(d.email)
+        && d.uid is string && d.uid.size() <= 128
+        && d.status in ['INVITED', 'ACTIVE', 'SUSPENDED']
+        && d.assignedBy is string && d.assignedBy.size() >= 1 && d.assignedBy.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAdminUidIndex(d) {
+      return d.keys().hasAll(['uid', 'slotId', 'role', 'email', 'fullName', 'status', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'slotId', 'role', 'email', 'fullName', 'status', 'updatedAt'])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && isValidSlotId(d.slotId)
+        && isValidAdminRole(d.role)
+        && isValidEmail(d.email)
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.status in ['ACTIVE', 'SUSPENDED']
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMember(d) {
+      return d.keys().hasAll([
+          'memberId', 'memberNumber', 'fullName', 'email', 'phone', 'uid',
+          'accountStatus', 'totalApprovedContributions', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'memberId', 'memberNumber', 'fullName', 'email', 'phone', 'uid',
+          'accountStatus', 'totalApprovedContributions', 'createdAt', 'updatedAt'
+        ])
+        && isValidMemberId(d.memberId)
+        && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && isValidEmail(d.email)
+        && d.phone is string && d.phone.size() <= 32
+        && d.uid is string && d.uid.size() <= 128
+        && d.accountStatus in ['INVITED', 'ACTIVE', 'SUSPENDED']
+        && d.totalApprovedContributions is number && d.totalApprovedContributions >= 0
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMemberUidIndex(d) {
+      return d.keys().hasAll(['uid', 'memberId', 'memberNumber', 'email', 'fullName', 'status', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'memberId', 'memberNumber', 'email', 'fullName', 'status', 'updatedAt'])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && isValidMemberId(d.memberId)
+        && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
+        && isValidEmail(d.email)
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.status in ['ACTIVE', 'SUSPENDED']
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidContributionRequest(d) {
+      return d.keys().hasAll([
+          'requestId', 'memberId', 'memberNumber', 'memberName', 'memberUid',
+          'amountRwf', 'contributionMonth', 'handoverDate', 'reference',
+          'description', 'status', 'rejectionReason', 'reviewedByUid',
+          'reviewedByName', 'reviewedByRole', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'requestId', 'memberId', 'memberNumber', 'memberName', 'memberUid',
+          'amountRwf', 'contributionMonth', 'handoverDate', 'reference',
+          'description', 'status', 'rejectionReason', 'reviewedByUid',
+          'reviewedByName', 'reviewedByRole', 'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.requestId)
+        && isValidMemberId(d.memberId)
+        && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
+        && d.memberName is string && d.memberName.size() >= 1 && d.memberName.size() <= 120
+        && d.memberUid is string && d.memberUid.size() >= 1 && d.memberUid.size() <= 128
+        && d.amountRwf is number && d.amountRwf > 0 && d.amountRwf <= 50000000
+        && isValidMonthKey(d.contributionMonth)
+        && isValidDateString(d.handoverDate)
+        && d.reference is string && d.reference.size() <= 120
+        && d.description is string && d.description.size() <= 400
+        && d.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && d.rejectionReason is string && d.rejectionReason.size() <= 400
+        && d.reviewedByUid is string && d.reviewedByUid.size() <= 128
+        && d.reviewedByName is string && d.reviewedByName.size() <= 120
+        && d.reviewedByRole is string && d.reviewedByRole.size() <= 64
+        && (!('reviewedAt' in d) || d.reviewedAt is timestamp)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidApprovedContribution(d) {
+      return d.keys().hasAll([
+          'requestId', 'memberId', 'memberNumber', 'memberName', 'memberUid',
+          'amountRwf', 'contributionMonth', 'handoverDate', 'reference',
+          'description', 'approvedByUid', 'approvedByName', 'approvedByRole', 'approvedAt'
+        ])
+        && d.keys().hasOnly([
+          'requestId', 'memberId', 'memberNumber', 'memberName', 'memberUid',
+          'amountRwf', 'contributionMonth', 'handoverDate', 'reference',
+          'description', 'approvedByUid', 'approvedByName', 'approvedByRole', 'approvedAt'
+        ])
+        && isValidId(d.requestId)
+        && isValidMemberId(d.memberId)
+        && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
+        && d.memberName is string && d.memberName.size() >= 1 && d.memberName.size() <= 120
+        && d.memberUid is string && d.memberUid.size() >= 1 && d.memberUid.size() <= 128
+        && d.amountRwf is number && d.amountRwf > 0 && d.amountRwf <= 50000000
+        && isValidMonthKey(d.contributionMonth)
+        && isValidDateString(d.handoverDate)
+        && d.reference is string && d.reference.size() <= 120
+        && d.description is string && d.description.size() <= 400
+        && d.approvedByUid is string && d.approvedByUid.size() >= 1 && d.approvedByUid.size() <= 128
+        && d.approvedByName is string && d.approvedByName.size() >= 1 && d.approvedByName.size() <= 120
+        && d.approvedByRole == 'Project Manager'
+        && d.approvedAt is timestamp;
+    }
+
+    function isValidMonthlySummary(d) {
+      return d.keys().hasAll([
+          'monthKey', 'totalApproved', 'contributionCount',
+          'paidCount', 'partiallyPaidCount', 'unpaidCount', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'monthKey', 'totalApproved', 'contributionCount',
+          'paidCount', 'partiallyPaidCount', 'unpaidCount', 'updatedAt'
+        ])
+        && isValidMonthKey(d.monthKey)
+        && d.totalApproved is number && d.totalApproved >= 0
+        && d.contributionCount is number && d.contributionCount >= 0
+        && d.paidCount is number && d.paidCount >= 0 && d.paidCount <= 45
+        && d.partiallyPaidCount is number && d.partiallyPaidCount >= 0 && d.partiallyPaidCount <= 45
+        && d.unpaidCount is number && d.unpaidCount >= 0 && d.unpaidCount <= 45
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMonthlyMemberStatus(d) {
+      return d.keys().hasAll([
+          'monthKey', 'memberId', 'memberNumber', 'memberName',
+          'memberUid', 'approvedTotal', 'requestCount', 'status', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'monthKey', 'memberId', 'memberNumber', 'memberName',
+          'memberUid', 'approvedTotal', 'requestCount', 'status', 'updatedAt'
+        ])
+        && isValidMonthKey(d.monthKey)
+        && isValidMemberId(d.memberId)
+        && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
+        && d.memberName is string && d.memberName.size() >= 1 && d.memberName.size() <= 120
+        && d.memberUid is string && d.memberUid.size() <= 128
+        && d.approvedTotal is number && d.approvedTotal >= 0
+        && d.requestCount is number && d.requestCount >= 0
+        && d.status in ['UNPAID', 'PARTIALLY_PAID', 'PAID']
+        && (
+          (d.approvedTotal == 0 && d.status == 'UNPAID') ||
+          (d.approvedTotal > 0 && d.approvedTotal < 2000 && d.status == 'PARTIALLY_PAID') ||
+          (d.approvedTotal >= 2000 && d.status == 'PAID')
+        )
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll([
+          'notificationId', 'recipientUid', 'recipientMemberId',
+          'title', 'message', 'type', 'relatedRequestId', 'read', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'notificationId', 'recipientUid', 'recipientMemberId',
+          'title', 'message', 'type', 'relatedRequestId', 'read', 'createdAt'
+        ])
+        && isValidId(d.notificationId)
+        && d.recipientUid is string && d.recipientUid.size() >= 1 && d.recipientUid.size() <= 128
+        && d.recipientMemberId is string && d.recipientMemberId.size() <= 16
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 120
+        && d.message is string && d.message.size() >= 1 && d.message.size() <= 400
+        && d.type in ['SUBMISSION', 'APPROVED', 'REJECTED', 'SYSTEM', 'REMINDER']
+        && d.relatedRequestId is string && d.relatedRequestId.size() <= 128
+        && d.read is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll([
+          'logId', 'action', 'actorUid', 'actorName', 'actorRole',
+          'targetType', 'targetId', 'summary', 'details', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'logId', 'action', 'actorUid', 'actorName', 'actorRole',
+          'targetType', 'targetId', 'summary', 'details', 'createdAt'
+        ])
+        && isValidId(d.logId)
+        && d.action is string && d.action.size() >= 1 && d.action.size() <= 64
+        && d.actorUid is string && d.actorUid.size() >= 1 && d.actorUid.size() <= 128
+        && d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 120
+        && d.actorRole is string && d.actorRole.size() >= 1 && d.actorRole.size() <= 64
+        && d.targetType is string && d.targetType.size() >= 1 && d.targetType.size() <= 48
+        && d.targetId is string && d.targetId.size() >= 1 && d.targetId.size() <= 128
+        && d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 300
+        && d.details is string && d.details.size() <= 600
+        && d.createdAt is timestamp;
+    }
+
+    function isValidRegistrationStatus(d) {
+      return d.keys().hasAll(['registeredCount', 'maxMembers', 'isOpen', 'updatedAt'])
+        && d.keys().hasOnly(['registeredCount', 'maxMembers', 'isOpen', 'updatedAt'])
+        && d.registeredCount is number && d.registeredCount >= 0 && d.registeredCount <= 45
+        && d.maxMembers is number && d.maxMembers == 45
+        && d.isOpen is bool
+        && d.isOpen == (d.registeredCount < 45)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSignupRequest(d) {
+      return d.keys().hasAll([
+          'uid', 'email', 'fullName', 'phone', 'note', 'status',
+          'assignedMemberId', 'assignedMemberNumber', 'rejectionReason',
+          'reviewedByUid', 'reviewedByName', 'reviewedByRole',
+          'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'email', 'fullName', 'phone', 'note', 'status',
+          'assignedMemberId', 'assignedMemberNumber', 'rejectionReason',
+          'reviewedByUid', 'reviewedByName', 'reviewedByRole',
+          'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && isValidEmail(d.email)
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.phone is string && d.phone.size() <= 32
+        && d.note is string && d.note.size() <= 300
+        && d.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && (d.assignedMemberId == '' || isValidMemberId(d.assignedMemberId))
+        && d.assignedMemberNumber is number && d.assignedMemberNumber >= 0 && d.assignedMemberNumber <= 45
+        && d.rejectionReason is string && d.rejectionReason.size() <= 400
+        && d.reviewedByUid is string && d.reviewedByUid.size() <= 128
+        && d.reviewedByName is string && d.reviewedByName.size() <= 120
+        && d.reviewedByRole is string && d.reviewedByRole.size() <= 64
+        && (!('reviewedAt' in d) || d.reviewedAt is timestamp)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isRegistrationOpen() {
+      return exists(/databases/$(database)/documents/registration_status/current)
+        && get(/databases/$(database)/documents/registration_status/current).data.isOpen == true
+        && get(/databases/$(database)/documents/registration_status/current).data.registeredCount < 45;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Project Settings (collective aggregates only — no PII)
+    match /project_settings/{settingsId} {
+      allow get: if isValidId(settingsId) && settingsId == 'current' && (isAdmin() || isActiveMember());
+      allow create: if isValidId(settingsId) && settingsId == 'current'
+        && isProjectManager()
+        && isValidProjectSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingsId) && settingsId == 'current'
+        && isProjectManager()
+        && isValidProjectSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalApprovedBalance', 'totalApprovedCount', 'totalRegisteredMembers',
+          'initialized', 'updatedAt', 'updatedByUid'
+        ]);
+      allow delete: if false;
+    }
+
+    // 2. Users (PII-isolated to owner or Admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified()
+        && isValidUserAccount(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().accountType == 'ADMIN' && isAdmin()) ||
+          (incoming().accountType == 'MEMBER' && isActiveMember() && incoming().linkedMemberId == myMemberId())
+        );
+      allow update: if isValidId(userId) && isVerified()
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().accountType == existing().accountType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])) ||
+          (isProjectManager() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // 3. Administrators (strictly 5 fixed slots)
+    match /administrators/{slotId} {
+      allow get: if isValidSlotId(slotId) && isVerified() && (isAdmin() || existing().email == request.auth.token.email);
+      allow list: if isVerified() && (isAdmin() || resource.data.email == request.auth.token.email);
+      allow create: if isValidSlotId(slotId)
+        && isProjectManager()
+        && isValidAdministrator(incoming())
+        && incoming().slotId == slotId
+        && incoming().assignedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidSlotId(slotId) && isVerified()
+        && isValidAdministrator(incoming())
+        && incoming().slotId == existing().slotId
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isProjectManager() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'uid', 'status', 'assignedBy', 'updatedAt'])) ||
+          (
+            existing().email == request.auth.token.email
+            && existing().status == 'INVITED'
+            && incoming().uid == request.auth.uid
+            && incoming().status == 'ACTIVE'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 4. Admin UID Index (authoritative RBAC lookup)
+    match /admin_uids/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified()
+        && isValidAdminUidIndex(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time
+        && (
+          isProjectManager() ||
+          (
+            userId == request.auth.uid
+            && incoming().email == request.auth.token.email
+            && incoming().status == 'ACTIVE'
+            && exists(/databases/$(database)/documents/administrators/$(incoming().slotId))
+            && get(/databases/$(database)/documents/administrators/$(incoming().slotId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/administrators/$(incoming().slotId)).data.role == incoming().role
+            && get(/databases/$(database)/documents/administrators/$(incoming().slotId)).data.status != 'SUSPENDED'
+          )
+        );
+      allow update: if isValidId(userId)
+        && isProjectManager()
+        && isValidAdminUidIndex(incoming())
+        && incoming().uid == existing().uid
+        && incoming().slotId == existing().slotId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'email', 'role', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Members (strictly M01 through M45)
+    match /members/{memberId} {
+      allow get: if isValidMemberId(memberId) && isVerified() && (
+        isAdmin() ||
+        existing().uid == request.auth.uid ||
+        existing().email == request.auth.token.email
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        resource.data.email == request.auth.token.email
+      );
+      allow create: if isValidMemberId(memberId)
+        && isProjectManager()
+        && isValidMember(incoming())
+        && incoming().memberId == memberId
+        && incoming().totalApprovedContributions == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidMemberId(memberId) && isVerified()
+        && isValidMember(incoming())
+        && incoming().memberId == existing().memberId
+        && incoming().memberNumber == existing().memberNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isProjectManager() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'phone', 'uid', 'accountStatus', 'totalApprovedContributions', 'updatedAt'])) ||
+          (
+            existing().email == request.auth.token.email
+            && existing().accountStatus == 'INVITED'
+            && incoming().uid == request.auth.uid
+            && incoming().accountStatus == 'ACTIVE'
+            && incoming().totalApprovedContributions == existing().totalApprovedContributions
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'accountStatus', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 6. Member UID Index
+    match /member_uids/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified()
+        && isValidMemberUidIndex(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time
+        && (
+          isProjectManager() ||
+          (
+            userId == request.auth.uid
+            && incoming().email == request.auth.token.email
+            && incoming().status == 'ACTIVE'
+            && exists(/databases/$(database)/documents/members/$(incoming().memberId))
+            && get(/databases/$(database)/documents/members/$(incoming().memberId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/members/$(incoming().memberId)).data.accountStatus != 'SUSPENDED'
+          )
+        );
+      allow update: if isValidId(userId)
+        && isProjectManager()
+        && isValidMemberUidIndex(incoming())
+        && incoming().uid == existing().uid
+        && incoming().memberId == existing().memberId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 7. Contribution Requests (ONLY Project Manager can approve/reject!)
+    match /contribution_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (
+        isAdmin() ||
+        (isActiveMember() && existing().memberUid == request.auth.uid)
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        (isActiveMember() && resource.data.memberUid == request.auth.uid)
+      );
+      allow create: if isValidId(requestId)
+        && isActiveMember()
+        && isValidContributionRequest(incoming())
+        && incoming().requestId == requestId
+        && incoming().memberUid == request.auth.uid
+        && incoming().memberId == myMemberId()
+        && incoming().status == 'PENDING'
+        && incoming().rejectionReason == ''
+        && incoming().reviewedByUid == ''
+        && incoming().reviewedByName == ''
+        && incoming().reviewedByRole == ''
+        && !('reviewedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isProjectManager()
+        && isValidContributionRequest(incoming())
+        && existing().status == 'PENDING'
+        && incoming().status in ['APPROVED', 'REJECTED']
+        && incoming().requestId == existing().requestId
+        && incoming().memberId == existing().memberId
+        && incoming().memberNumber == existing().memberNumber
+        && incoming().memberUid == existing().memberUid
+        && incoming().amountRwf == existing().amountRwf
+        && incoming().contributionMonth == existing().contributionMonth
+        && incoming().handoverDate == existing().handoverDate
+        && incoming().createdAt == existing().createdAt
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().reviewedByRole == 'Project Manager'
+        && incoming().reviewedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'rejectionReason', 'reviewedByUid', 'reviewedByName',
+          'reviewedByRole', 'reviewedAt', 'updatedAt'
+        ])
+        && (
+          incoming().status == 'REJECTED' ||
+          existsAfter(/databases/$(database)/documents/approved_contributions/$(requestId))
+        );
+      allow delete: if false;
+    }
+
+    // 8. Approved Contributions (Immutable 1:1 Financial Ledger)
+    match /approved_contributions/{requestId} {
+      allow get: if isValidId(requestId) && isVerified() && (
+        isAdmin() ||
+        (isActiveMember() && existing().memberUid == request.auth.uid)
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        (isActiveMember() && resource.data.memberUid == request.auth.uid)
+      );
+      allow create: if isValidId(requestId)
+        && isProjectManager()
+        && isValidApprovedContribution(incoming())
+        && !exists(/databases/$(database)/documents/approved_contributions/$(requestId))
+        && incoming().requestId == requestId
+        && incoming().approvedByUid == request.auth.uid
+        && incoming().approvedByRole == 'Project Manager'
+        && incoming().approvedAt == request.time
+        && getAfter(/databases/$(database)/documents/contribution_requests/$(requestId)).data.status == 'APPROVED'
+        && getAfter(/databases/$(database)/documents/contribution_requests/$(requestId)).data.amountRwf == incoming().amountRwf
+        && getAfter(/databases/$(database)/documents/contribution_requests/$(requestId)).data.memberId == incoming().memberId;
+      allow update, delete: if false;
+    }
+
+    // 9. Monthly Summaries (Collective Aggregates)
+    match /monthly_summaries/{monthKey} {
+      allow get: if isValidMonthKey(monthKey) && (isAdmin() || isActiveMember());
+      allow list: if isAdmin() || isActiveMember();
+      allow create, update: if isValidMonthKey(monthKey)
+        && isProjectManager()
+        && isValidMonthlySummary(incoming())
+        && incoming().monthKey == monthKey
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      // Subcollection: Per-member monthly contribution status (Master Gate)
+      match /member_statuses/{memberId} {
+        allow get: if isValidMonthKey(monthKey) && isValidMemberId(memberId) && (
+          isAdmin() ||
+          (isActiveMember() && myMemberId() == memberId)
+        );
+        allow list: if isValidMonthKey(monthKey) && (
+          isAdmin() ||
+          (isActiveMember() && resource.data.memberUid == request.auth.uid)
+        );
+        allow create, update: if isValidMonthKey(monthKey)
+          && isValidMemberId(memberId)
+          && isProjectManager()
+          && isValidMonthlyMemberStatus(incoming())
+          && incoming().monthKey == monthKey
+          && incoming().memberId == memberId
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    // 10. Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerified() && (
+        (existing().recipientUid == 'ADMINS' && isAdmin()) ||
+        existing().recipientUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        (resource.data.recipientUid == 'ADMINS' && isAdmin()) ||
+        resource.data.recipientUid == request.auth.uid
+      );
+      allow create: if isValidId(notificationId)
+        && isVerified()
+        && isValidNotification(incoming())
+        && incoming().notificationId == notificationId
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && (
+          isProjectManager() ||
+          (isActiveMember() && incoming().recipientUid == 'ADMINS' && incoming().type == 'SUBMISSION')
+        );
+      allow update: if isValidId(notificationId)
+        && isVerified()
+        && isValidNotification(incoming())
+        && incoming().notificationId == existing().notificationId
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().title == existing().title
+        && incoming().message == existing().message
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && (
+          existing().recipientUid == request.auth.uid ||
+          (existing().recipientUid == 'ADMINS' && isAdmin())
+        );
+      allow delete: if false;
+    }
+
+    // 11. Audit Logs (Strictly Immutable, Admin-readable)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && (isAdmin() || isActiveMember())
+        && isValidAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 12. Registration Status (Public non-PII slot availability counter)
+    match /registration_status/{statusId} {
+      allow get: if isValidId(statusId) && statusId == 'current';
+      allow list: if false;
+      allow create, update: if isValidId(statusId) && statusId == 'current'
+        && isProjectManager()
+        && isValidRegistrationStatus(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 13. Member Sign-Up Requests (Admin-approved, strictly capped at 45 members)
+    match /signup_requests/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (
+        request.auth.uid == userId || isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidSignupRequest(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'PENDING'
+        && incoming().assignedMemberId == ''
+        && incoming().assignedMemberNumber == 0
+        && incoming().rejectionReason == ''
+        && incoming().reviewedByUid == ''
+        && incoming().reviewedByName == ''
+        && incoming().reviewedByRole == ''
+        && !('reviewedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isRegistrationOpen()
+        && !exists(/databases/$(database)/documents/member_uids/$(request.auth.uid))
+        && !exists(/databases/$(database)/documents/admin_uids/$(request.auth.uid));
+      allow update: if isValidId(userId)
+        && isProjectManager()
+        && isValidSignupRequest(incoming())
+        && existing().status == 'PENDING'
+        && incoming().status in ['APPROVED', 'REJECTED']
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().fullName == existing().fullName
+        && incoming().createdAt == existing().createdAt
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().reviewedByRole == 'Project Manager'
+        && incoming().reviewedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'assignedMemberId', 'assignedMemberNumber',
+          'rejectionReason', 'reviewedByUid', 'reviewedByName',
+          'reviewedByRole', 'reviewedAt', 'updatedAt'
+        ])
+        && (
+          incoming().status == 'REJECTED' ||
+          (
+            isRegistrationOpen()
+            && isValidMemberId(incoming().assignedMemberId)
+            && incoming().assignedMemberNumber >= 1
+            && incoming().assignedMemberNumber <= 45
+            && existsAfter(/databases/$(database)/documents/members/$(incoming().assignedMemberId))
+            && existsAfter(/databases/$(database)/documents/member_uids/$(userId))
+          )
+        );
+      allow delete: if false;
+    }
+  }
+}
