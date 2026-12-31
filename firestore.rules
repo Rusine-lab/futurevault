@@ -61,7 +61,20 @@ service cloud.firestore {
       return email is string && email.size() >= 3 && email.size() <= 160 && email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
     }
 
-    // Runtime-bootstrapped initial Project Manager (requires verified email)
+    function isValidEmailOrEmpty(email) {
+      return email is string && (email == '' || isValidEmail(email));
+    }
+
+    function isValidPhoneOrEmpty(phone) {
+      return phone is string && phone.size() <= 32;
+    }
+
+    function isSelfEmailMatch(email) {
+      return (email == '' && (!('email' in request.auth.token) || request.auth.token.email == null))
+        || (email != '' && 'email' in request.auth.token && email == request.auth.token.email);
+    }
+
+    // Runtime-bootstrapped initial Project Manager (STRICTLY requires verified email)
     function isBootstrappedPM() {
       return isVerified() && request.auth.token.email == 'sir0rusine0luc@gmail.com';
     }
@@ -70,8 +83,11 @@ service cloud.firestore {
       return /databases/$(database)/documents/admin_uids/$(uid);
     }
 
+    // Safe to use isSignedIn() here because admin_uids/{uid} can ONLY be created
+    // by isProjectManager() (which allows appointing a phone-auth member) OR by a
+    // verified email matching an invited administrators/{slotId} email.
     function hasActiveAdminIndex() {
-      return isVerified()
+      return isSignedIn()
         && exists(adminIndexPath(request.auth.uid))
         && get(adminIndexPath(request.auth.uid)).data.status == 'ACTIVE';
     }
@@ -90,7 +106,7 @@ service cloud.firestore {
     }
 
     function isActiveMember() {
-      return isVerified()
+      return isSignedIn()
         && exists(memberIndexPath(request.auth.uid))
         && get(memberIndexPath(request.auth.uid)).data.status == 'ACTIVE';
     }
@@ -137,11 +153,12 @@ service cloud.firestore {
           'uid', 'email', 'fullName', 'accountType', 'status', 'createdAt', 'updatedAt'
         ])
         && d.keys().hasOnly([
-          'uid', 'email', 'fullName', 'accountType', 'linkedMemberId',
+          'uid', 'email', 'phone', 'fullName', 'accountType', 'linkedMemberId',
           'linkedMemberNumber', 'linkedAdminRole', 'status', 'createdAt', 'updatedAt'
         ])
         && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
-        && isValidEmail(d.email)
+        && isValidEmailOrEmpty(d.email)
+        && (!('phone' in d) || isValidPhoneOrEmpty(d.phone))
         && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
         && d.accountType in ['MEMBER', 'ADMIN']
         && (!('linkedMemberId' in d) || d.linkedMemberId == '' || isValidMemberId(d.linkedMemberId))
@@ -157,12 +174,13 @@ service cloud.firestore {
           'slotId', 'role', 'fullName', 'email', 'uid', 'status', 'assignedBy', 'createdAt', 'updatedAt'
         ])
         && d.keys().hasOnly([
-          'slotId', 'role', 'fullName', 'email', 'uid', 'status', 'assignedBy', 'createdAt', 'updatedAt'
+          'slotId', 'role', 'fullName', 'email', 'phone', 'uid', 'status', 'assignedBy', 'createdAt', 'updatedAt'
         ])
         && isValidSlotId(d.slotId)
         && isValidAdminRole(d.role)
         && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
-        && isValidEmail(d.email)
+        && isValidEmailOrEmpty(d.email)
+        && (!('phone' in d) || isValidPhoneOrEmpty(d.phone))
         && d.uid is string && d.uid.size() <= 128
         && d.status in ['INVITED', 'ACTIVE', 'SUSPENDED']
         && d.assignedBy is string && d.assignedBy.size() >= 1 && d.assignedBy.size() <= 128
@@ -172,11 +190,12 @@ service cloud.firestore {
 
     function isValidAdminUidIndex(d) {
       return d.keys().hasAll(['uid', 'slotId', 'role', 'email', 'fullName', 'status', 'updatedAt'])
-        && d.keys().hasOnly(['uid', 'slotId', 'role', 'email', 'fullName', 'status', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'slotId', 'role', 'email', 'phone', 'fullName', 'status', 'updatedAt'])
         && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
         && isValidSlotId(d.slotId)
         && isValidAdminRole(d.role)
-        && isValidEmail(d.email)
+        && isValidEmailOrEmpty(d.email)
+        && (!('phone' in d) || isValidPhoneOrEmpty(d.phone))
         && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
         && d.status in ['ACTIVE', 'SUSPENDED']
         && d.updatedAt is timestamp;
@@ -194,8 +213,9 @@ service cloud.firestore {
         && isValidMemberId(d.memberId)
         && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
         && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
-        && isValidEmail(d.email)
-        && d.phone is string && d.phone.size() <= 32
+        && isValidEmailOrEmpty(d.email)
+        && isValidPhoneOrEmpty(d.phone)
+        && (d.email != '' || d.phone != '')
         && d.uid is string && d.uid.size() <= 128
         && d.accountStatus in ['INVITED', 'ACTIVE', 'SUSPENDED']
         && d.totalApprovedContributions is number && d.totalApprovedContributions >= 0
@@ -205,13 +225,22 @@ service cloud.firestore {
 
     function isValidMemberUidIndex(d) {
       return d.keys().hasAll(['uid', 'memberId', 'memberNumber', 'email', 'fullName', 'status', 'updatedAt'])
-        && d.keys().hasOnly(['uid', 'memberId', 'memberNumber', 'email', 'fullName', 'status', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'memberId', 'memberNumber', 'email', 'phone', 'fullName', 'status', 'updatedAt'])
         && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
         && isValidMemberId(d.memberId)
         && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
-        && isValidEmail(d.email)
+        && isValidEmailOrEmpty(d.email)
+        && (!('phone' in d) || isValidPhoneOrEmpty(d.phone))
         && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
         && d.status in ['ACTIVE', 'SUSPENDED']
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMemberSlot(d) {
+      return d.keys().hasAll(['taken', 'memberNumber', 'updatedAt'])
+        && d.keys().hasOnly(['taken', 'memberNumber', 'updatedAt'])
+        && d.taken == true
+        && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
         && d.updatedAt is timestamp;
     }
 
@@ -405,6 +434,63 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/registration_status/current).data.registeredCount < 45;
     }
 
+    function isValidAvatarDataUrl(url) {
+      return url is string
+        && url.size() >= 32
+        && url.size() <= 120000
+        && (
+          url[0:23] == 'data:image/jpeg;base64,' ||
+          url[0:22] == 'data:image/png;base64,' ||
+          url[0:23] == 'data:image/webp;base64,'
+        );
+    }
+
+    function isValidUserAvatar(d) {
+      return d.keys().hasAll(['uid', 'photoDataUrl', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'photoDataUrl', 'updatedAt'])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && isValidAvatarDataUrl(d.photoDataUrl)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAdminRequestCategory(cat) {
+      return cat in ['ACCOUNT_UPDATE', 'CONTRIBUTION_ISSUE', 'CORRECTION', 'GENERAL', 'OTHER'];
+    }
+
+    function isValidAdminRequestStatus(st) {
+      return st in ['OPEN', 'IN_REVIEW', 'RESOLVED', 'DECLINED'];
+    }
+
+    function isValidAdminRequest(d) {
+      return d.keys().hasAll([
+          'requestId', 'memberId', 'memberNumber', 'memberName', 'memberUid',
+          'category', 'subject', 'message', 'status', 'adminReply',
+          'handledByUid', 'handledByName', 'handledByRole', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'requestId', 'memberId', 'memberNumber', 'memberName', 'memberUid',
+          'category', 'subject', 'message', 'status', 'adminReply',
+          'handledByUid', 'handledByName', 'handledByRole', 'handledAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.requestId)
+        && isValidMemberId(d.memberId)
+        && d.memberNumber is number && d.memberNumber >= 1 && d.memberNumber <= 45
+        && d.memberName is string && d.memberName.size() >= 1 && d.memberName.size() <= 120
+        && d.memberUid is string && d.memberUid.size() >= 1 && d.memberUid.size() <= 128
+        && isValidAdminRequestCategory(d.category)
+        && d.subject is string && d.subject.size() >= 2 && d.subject.size() <= 120
+        && d.message is string && d.message.size() >= 5 && d.message.size() <= 800
+        && isValidAdminRequestStatus(d.status)
+        && d.adminReply is string && d.adminReply.size() <= 800
+        && d.handledByUid is string && d.handledByUid.size() <= 128
+        && d.handledByName is string && d.handledByName.size() <= 120
+        && d.handledByRole is string && d.handledByRole.size() <= 64
+        && (!('handledAt' in d) || d.handledAt is timestamp)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -429,39 +515,67 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 2. Users (PII-isolated to owner or Admin)
+    // 2. Users (PII-isolated to owner or Admin; supports email & phone auth)
     match /users/{userId} {
-      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId) && isVerified()
+      allow create: if isValidId(userId) && isSignedIn()
         && isValidUserAccount(incoming())
-        && request.auth.uid == userId
-        && incoming().uid == request.auth.uid
-        && incoming().email == request.auth.token.email
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
         && (
-          (incoming().accountType == 'ADMIN' && isAdmin()) ||
-          (incoming().accountType == 'MEMBER' && isActiveMember() && incoming().linkedMemberId == myMemberId())
+          (
+            request.auth.uid == userId
+            && incoming().uid == request.auth.uid
+            && isSelfEmailMatch(incoming().email)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (
+              (incoming().accountType == 'ADMIN' && isAdmin()) ||
+              (
+                incoming().accountType == 'MEMBER'
+                && !exists(adminIndexPath(request.auth.uid))
+                && existsAfter(memberIndexPath(request.auth.uid))
+                && incoming().linkedMemberId == getAfter(memberIndexPath(request.auth.uid)).data.memberId
+              )
+            )
+          ) ||
+          (
+            isProjectManager()
+            && incoming().uid == userId
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
         );
-      allow update: if isValidId(userId) && isVerified()
+      allow update: if isValidId(userId) && isSignedIn()
         && isValidUserAccount(incoming())
         && incoming().uid == existing().uid
         && incoming().email == existing().email
-        && incoming().accountType == existing().accountType
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])) ||
-          (isProjectManager() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'updatedAt']))
+          (
+            request.auth.uid == userId
+            && incoming().accountType == existing().accountType
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'updatedAt'])
+          ) ||
+          (
+            isProjectManager()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'phone', 'accountType', 'linkedAdminRole', 'updatedAt'])
+          )
         );
       allow delete: if false;
     }
 
-    // 3. Administrators (strictly 5 fixed slots)
+    // 3. Administrators (strictly 5 fixed slots; PM may appoint any member)
     match /administrators/{slotId} {
-      allow get: if isValidSlotId(slotId) && isVerified() && (isAdmin() || existing().email == request.auth.token.email);
-      allow list: if isVerified() && (isAdmin() || resource.data.email == request.auth.token.email);
+      allow get: if isValidSlotId(slotId) && isSignedIn() && (
+        isAdmin() ||
+        existing().uid == request.auth.uid ||
+        (isVerified() && existing().email != '' && existing().email == request.auth.token.email)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        (isVerified() && resource.data.email != '' && resource.data.email == request.auth.token.email)
+      );
       allow create: if isValidSlotId(slotId)
         && isProjectManager()
         && isValidAdministrator(incoming())
@@ -469,16 +583,18 @@ service cloud.firestore {
         && incoming().assignedBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isValidSlotId(slotId) && isVerified()
+      allow update: if isValidSlotId(slotId) && isSignedIn()
         && isValidAdministrator(incoming())
         && incoming().slotId == existing().slotId
         && incoming().role == existing().role
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isProjectManager() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'uid', 'status', 'assignedBy', 'updatedAt'])) ||
+          (isProjectManager() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'phone', 'uid', 'status', 'assignedBy', 'updatedAt'])) ||
           (
-            existing().email == request.auth.token.email
+            isVerified()
+            && existing().email != ''
+            && existing().email == request.auth.token.email
             && existing().status == 'INVITED'
             && incoming().uid == request.auth.uid
             && incoming().status == 'ACTIVE'
@@ -490,16 +606,18 @@ service cloud.firestore {
 
     // 4. Admin UID Index (authoritative RBAC lookup)
     match /admin_uids/{userId} {
-      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId) && isVerified()
+      allow create: if isValidId(userId) && isSignedIn()
         && isValidAdminUidIndex(incoming())
         && incoming().uid == userId
         && incoming().updatedAt == request.time
         && (
           isProjectManager() ||
           (
-            userId == request.auth.uid
+            isVerified()
+            && userId == request.auth.uid
+            && incoming().email != ''
             && incoming().email == request.auth.token.email
             && incoming().status == 'ACTIVE'
             && exists(/databases/$(database)/documents/administrators/$(incoming().slotId))
@@ -512,31 +630,42 @@ service cloud.firestore {
         && isProjectManager()
         && isValidAdminUidIndex(incoming())
         && incoming().uid == existing().uid
-        && incoming().slotId == existing().slotId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'email', 'role', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'email', 'phone', 'slotId', 'role', 'updatedAt']);
       allow delete: if false;
     }
 
-    // 5. Members (strictly M01 through M45)
+    // 5. Members (strictly M01 through M45; open self-signup or PM registration)
     match /members/{memberId} {
-      allow get: if isValidMemberId(memberId) && isVerified() && (
+      allow get: if isValidMemberId(memberId) && isSignedIn() && (
         isAdmin() ||
         existing().uid == request.auth.uid ||
-        existing().email == request.auth.token.email
+        (isVerified() && existing().email != '' && existing().email == request.auth.token.email)
       );
-      allow list: if isVerified() && (
+      allow list: if isSignedIn() && (
         isAdmin() ||
-        resource.data.email == request.auth.token.email
+        (isVerified() && resource.data.email != '' && resource.data.email == request.auth.token.email)
       );
       allow create: if isValidMemberId(memberId)
-        && isProjectManager()
+        && isSignedIn()
         && isValidMember(incoming())
         && incoming().memberId == memberId
         && incoming().totalApprovedContributions == 0
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidMemberId(memberId) && isVerified()
+        && incoming().updatedAt == request.time
+        && (
+          isProjectManager() ||
+          (
+            !exists(/databases/$(database)/documents/members/$(memberId))
+            && !exists(memberIndexPath(request.auth.uid))
+            && incoming().uid == request.auth.uid
+            && incoming().accountStatus == 'ACTIVE'
+            && isSelfEmailMatch(incoming().email)
+            && existsAfter(memberIndexPath(request.auth.uid))
+            && getAfter(memberIndexPath(request.auth.uid)).data.memberId == memberId
+          )
+        );
+      allow update: if isValidMemberId(memberId) && isSignedIn()
         && isValidMember(incoming())
         && incoming().memberId == existing().memberId
         && incoming().memberNumber == existing().memberNumber
@@ -545,7 +674,9 @@ service cloud.firestore {
         && (
           (isProjectManager() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'phone', 'uid', 'accountStatus', 'totalApprovedContributions', 'updatedAt'])) ||
           (
-            existing().email == request.auth.token.email
+            isVerified()
+            && existing().email != ''
+            && existing().email == request.auth.token.email
             && existing().accountStatus == 'INVITED'
             && incoming().uid == request.auth.uid
             && incoming().accountStatus == 'ACTIVE'
@@ -556,11 +687,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 6. Member UID Index
+    // 6. Member UID Index (links Firebase Auth UID -> Member M01..M45)
     match /member_uids/{userId} {
-      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId) && isVerified()
+      allow create: if isValidId(userId) && isSignedIn()
         && isValidMemberUidIndex(incoming())
         && incoming().uid == userId
         && incoming().updatedAt == request.time
@@ -568,11 +699,23 @@ service cloud.firestore {
           isProjectManager() ||
           (
             userId == request.auth.uid
-            && incoming().email == request.auth.token.email
             && incoming().status == 'ACTIVE'
-            && exists(/databases/$(database)/documents/members/$(incoming().memberId))
-            && get(/databases/$(database)/documents/members/$(incoming().memberId)).data.email == request.auth.token.email
-            && get(/databases/$(database)/documents/members/$(incoming().memberId)).data.accountStatus != 'SUSPENDED'
+            && !exists(memberIndexPath(request.auth.uid))
+            && (
+              (
+                isVerified()
+                && incoming().email != ''
+                && incoming().email == request.auth.token.email
+                && exists(/databases/$(database)/documents/members/$(incoming().memberId))
+                && get(/databases/$(database)/documents/members/$(incoming().memberId)).data.email == request.auth.token.email
+                && get(/databases/$(database)/documents/members/$(incoming().memberId)).data.accountStatus != 'SUSPENDED'
+              ) ||
+              (
+                isSelfEmailMatch(incoming().email)
+                && existsAfter(/databases/$(database)/documents/members/$(incoming().memberId))
+                && getAfter(/databases/$(database)/documents/members/$(incoming().memberId)).data.uid == request.auth.uid
+              )
+            )
           )
         );
       allow update: if isValidId(userId)
@@ -581,17 +724,32 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().memberId == existing().memberId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'email', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fullName', 'email', 'phone', 'updatedAt']);
       allow delete: if false;
+    }
+
+    // 6b. Zero-PII Slot Occupancy Map (prevents scraping /members during self-signup)
+    match /member_slots/{memberId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidMemberId(memberId)
+        && isSignedIn()
+        && isValidMemberSlot(incoming())
+        && !exists(/databases/$(database)/documents/member_slots/$(memberId))
+        && incoming().updatedAt == request.time
+        && (
+          isProjectManager() ||
+          existsAfter(/databases/$(database)/documents/members/$(memberId))
+        );
+      allow update, delete: if false;
     }
 
     // 7. Contribution Requests (ONLY Project Manager can approve/reject!)
     match /contribution_requests/{requestId} {
-      allow get: if isValidId(requestId) && isVerified() && (
+      allow get: if isValidId(requestId) && isSignedIn() && (
         isAdmin() ||
         (isActiveMember() && existing().memberUid == request.auth.uid)
       );
-      allow list: if isVerified() && (
+      allow list: if isSignedIn() && (
         isAdmin() ||
         (isActiveMember() && resource.data.memberUid == request.auth.uid)
       );
@@ -639,11 +797,11 @@ service cloud.firestore {
 
     // 8. Approved Contributions (Immutable 1:1 Financial Ledger)
     match /approved_contributions/{requestId} {
-      allow get: if isValidId(requestId) && isVerified() && (
+      allow get: if isValidId(requestId) && isSignedIn() && (
         isAdmin() ||
         (isActiveMember() && existing().memberUid == request.auth.uid)
       );
-      allow list: if isVerified() && (
+      allow list: if isSignedIn() && (
         isAdmin() ||
         (isActiveMember() && resource.data.memberUid == request.auth.uid)
       );
@@ -695,26 +853,27 @@ service cloud.firestore {
 
     // 10. Notifications
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && isVerified() && (
+      allow get: if isValidId(notificationId) && isSignedIn() && (
         (existing().recipientUid == 'ADMINS' && isAdmin()) ||
         existing().recipientUid == request.auth.uid
       );
-      allow list: if isVerified() && (
+      allow list: if isSignedIn() && (
         (resource.data.recipientUid == 'ADMINS' && isAdmin()) ||
         resource.data.recipientUid == request.auth.uid
       );
       allow create: if isValidId(notificationId)
-        && isVerified()
+        && isSignedIn()
         && isValidNotification(incoming())
         && incoming().notificationId == notificationId
         && incoming().read == false
         && incoming().createdAt == request.time
         && (
           isProjectManager() ||
+          (isAdmin() && incoming().type == 'SYSTEM' && incoming().relatedRequestId != '') ||
           (isActiveMember() && incoming().recipientUid == 'ADMINS' && incoming().type == 'SUBMISSION')
         );
       allow update: if isValidId(notificationId)
-        && isVerified()
+        && isSignedIn()
         && isValidNotification(incoming())
         && incoming().notificationId == existing().notificationId
         && incoming().recipientUid == existing().recipientUid
@@ -808,6 +967,65 @@ service cloud.firestore {
             && existsAfter(/databases/$(database)/documents/member_uids/$(userId))
           )
         );
+      allow delete: if false;
+    }
+
+    // 14. User Profile Avatars (owner-managed, compact isolated docs)
+    match /user_avatars/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId)
+        && isSignedIn()
+        && request.auth.uid == userId
+        && isValidUserAvatar(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 15. Member-to-Admin Requests (general inquiries, corrections, account updates)
+    match /admin_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (
+        isAdmin() ||
+        (isActiveMember() && existing().memberUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        (isActiveMember() && resource.data.memberUid == request.auth.uid)
+      );
+      allow create: if isValidId(requestId)
+        && isActiveMember()
+        && isValidAdminRequest(incoming())
+        && incoming().requestId == requestId
+        && incoming().memberUid == request.auth.uid
+        && incoming().memberId == myMemberId()
+        && incoming().status == 'OPEN'
+        && incoming().adminReply == ''
+        && incoming().handledByUid == ''
+        && incoming().handledByName == ''
+        && incoming().handledByRole == ''
+        && !('handledAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidAdminRequest(incoming())
+        && incoming().requestId == existing().requestId
+        && incoming().memberId == existing().memberId
+        && incoming().memberNumber == existing().memberNumber
+        && incoming().memberName == existing().memberName
+        && incoming().memberUid == existing().memberUid
+        && incoming().category == existing().category
+        && incoming().subject == existing().subject
+        && incoming().message == existing().message
+        && incoming().createdAt == existing().createdAt
+        && incoming().handledByUid == request.auth.uid
+        && incoming().handledAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminReply', 'handledByUid', 'handledByName',
+          'handledByRole', 'handledAt', 'updatedAt'
+        ]);
       allow delete: if false;
     }
   }

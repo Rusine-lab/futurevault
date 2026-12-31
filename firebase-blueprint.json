@@ -403,6 +403,57 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserAvatar": {
+      "title": "UserAvatar",
+      "description": "Profile image stored separately from core user docs as a compact compressed data URL.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "photoDataUrl": { "type": "string", "minLength": 32, "maxLength": 120000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "photoDataUrl", "updatedAt"]
+    },
+    "AdminRequest": {
+      "title": "AdminRequest",
+      "description": "Member-submitted general, correction, or support request addressed to class administrators.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "memberId": { "type": "string", "pattern": "^M(0[1-9]|[1-3][0-9]|4[0-5])$" },
+        "memberNumber": { "type": "number" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["ACCOUNT_UPDATE", "CONTRIBUTION_ISSUE", "CORRECTION", "GENERAL", "OTHER"] },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED", "DECLINED"] },
+        "adminReply": { "type": "string", "maxLength": 800 },
+        "handledByUid": { "type": "string", "maxLength": 128 },
+        "handledByName": { "type": "string", "maxLength": 120 },
+        "handledByRole": { "type": "string", "maxLength": 64 },
+        "handledAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "memberId",
+        "memberNumber",
+        "memberName",
+        "memberUid",
+        "category",
+        "subject",
+        "message",
+        "status",
+        "adminReply",
+        "handledByUid",
+        "handledByName",
+        "handledByRole",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -461,6 +512,14 @@
     "/signup_requests/{userId}": {
       "schema": { "$ref": "#/entities/SignupRequest" },
       "description": "Verified member sign-up applications awaiting administrator approval."
+    },
+    "/user_avatars/{userId}": {
+      "schema": { "$ref": "#/entities/UserAvatar" },
+      "description": "User-owned profile avatar image isolated from core profile documents."
+    },
+    "/admin_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/AdminRequest" },
+      "description": "Member-to-admin support, inquiry, and correction requests."
     }
   }
 }

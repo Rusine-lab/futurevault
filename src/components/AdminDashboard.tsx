@@ -7,6 +7,7 @@ import {
   History,
   LayoutDashboard,
   Lock,
+  MessageSquare,
   Search,
   Settings2,
   ShieldCheck,
@@ -25,8 +26,11 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  ADMIN_SLOTS,
   ActiveSession,
   Administrator,
+  AdminRequest,
+  AdminRequestStatus,
   AdminRole,
   AdminSlotId,
   ApprovedContribution,
@@ -42,23 +46,32 @@ import {
   PROJECT_NAME,
   ProjectSettings,
   SignupRequest,
+  formatAdminRequestCategory,
+  formatContact,
   formatDateOnly,
   formatDateTime,
   formatMonthLabel,
   formatRwf,
 } from '../types/futurevault';
 import { AppShell, NavItem } from './AppShell';
-import { AccountStatusText, PaymentStatusText, RequestStatusText } from './StatusText';
+import { UserAvatar } from './UserAvatar';
+import { AccountStatusText, AdminRequestStatusText, PaymentStatusText, RequestStatusText } from './StatusText';
 import { AdminReportsPanel } from './admin/AdminReportsPanel';
 import { AdminSetupPanel } from './admin/AdminSetupPanel';
+import {
+  getOfficialAdminByMemberId,
+  getOfficialAdminBySlot,
+} from '../data/officialAdmins';
 
 interface AdminDashboardProps {
   session: ActiveSession;
   settings: ProjectSettings | null;
   administrators: Administrator[];
   members: Member[];
+  userAvatars: Record<string, string>;
   signupRequests: SignupRequest[];
   requests: ContributionRequest[];
+  adminRequests: AdminRequest[];
   approvedContributions: ApprovedContribution[];
   monthStatuses: MonthlyMemberStatus[];
   auditLogs: AuditLog[];
@@ -66,9 +79,11 @@ interface AdminDashboardProps {
   onSelectMonth: (monthKey: string) => void;
   onApproveRequest: (requestId: string) => Promise<void>;
   onRejectRequest: (requestId: string, reason: string) => Promise<void>;
+  onRespondAdminRequest: (requestId: string, status: AdminRequestStatus, reply: string) => Promise<void>;
   onApproveSignup: (applicantUid: string) => Promise<{ memberId: string; memberNumber: number; closedRegistration: boolean }>;
   onRejectSignup: (applicantUid: string, reason: string) => Promise<void>;
-  onSaveAdminSlot: (slotId: AdminSlotId, role: AdminRole, fullName: string, email: string) => Promise<void>;
+  onSaveAdminSlot: (slotId: AdminSlotId, role: AdminRole, fullName: string, email: string, phone?: string) => Promise<void>;
+  onAppointMemberAsAdmin: (member: Member, slotId: AdminSlotId, role: AdminRole) => Promise<void>;
   onRegisterMember: (data: {
     memberNumber: number;
     fullName: string;
@@ -78,19 +93,24 @@ interface AdminDashboardProps {
   onBulkImportMembers: (
     rows: { memberNumber: number; fullName: string; email: string; phone?: string }[]
   ) => Promise<number>;
+  onUpdateAvatar: (photoDataUrl: string) => Promise<void>;
+  onRemoveAvatar: () => Promise<void>;
+  onOpenInstallModal?: () => void;
   onSignOut: () => void;
   loading: boolean;
 }
 
-type AdminTab = 'overview' | 'signups' | 'requests' | 'members' | 'reports' | 'audit' | 'setup';
+type AdminTab = 'overview' | 'signups' | 'requests' | 'member_requests' | 'members' | 'reports' | 'audit' | 'setup';
 
 export function AdminDashboard({
   session,
   settings,
   administrators,
   members,
+  userAvatars,
   signupRequests,
   requests,
+  adminRequests,
   approvedContributions,
   monthStatuses,
   auditLogs,
@@ -98,17 +118,23 @@ export function AdminDashboard({
   onSelectMonth,
   onApproveRequest,
   onRejectRequest,
+  onRespondAdminRequest,
   onApproveSignup,
   onRejectSignup,
   onSaveAdminSlot,
+  onAppointMemberAsAdmin,
   onRegisterMember,
   onBulkImportMembers,
+  onUpdateAvatar,
+  onRemoveAvatar,
+  onOpenInstallModal,
   onSignOut,
   loading,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [requestStatusFilter, setRequestStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('PENDING');
   const [requestMonthFilter, setRequestMonthFilter] = useState<string>('ALL');
+  const [memberReqFilter, setMemberReqFilter] = useState<'ALL' | AdminRequestStatus>('OPEN');
   const [signupFilter, setSignupFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('PENDING');
   const [memberSearch, setMemberSearch] = useState('');
   const [memberStatusFilter, setMemberStatusFilter] = useState<'ALL' | 'PAID' | 'PARTIALLY_PAID' | 'UNPAID'>('ALL');
@@ -119,9 +145,19 @@ export function AdminDashboard({
   const [rejectTarget, setRejectTarget] = useState<ContributionRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('');
 
+  // Member-to-Admin request response modal
+  const [replyTarget, setReplyTarget] = useState<AdminRequest | null>(null);
+  const [replyStatus, setReplyStatus] = useState<AdminRequestStatus>('RESOLVED');
+  const [replyMessage, setReplyMessage] = useState('');
+
   // Sign-up rejection modal (Project Manager ONLY)
   const [rejectSignupTarget, setRejectSignupTarget] = useState<SignupRequest | null>(null);
   const [rejectSignupReason, setRejectSignupReason] = useState('');
+
+  // Appoint Member as Admin modal (Project Manager ONLY)
+  const [appointTarget, setAppointTarget] = useState<Member | null>(null);
+  const [appointSlotId, setAppointSlotId] = useState<AdminSlotId>('slot_apm');
+  const [inviteCopied, setInviteCopied] = useState(false);
 
   const [actionBusy, setActionBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -129,6 +165,50 @@ export function AdminDashboard({
   const isProjectManager = session.adminRole === 'Project Manager';
   const isAuditor = session.adminRole === 'Financial Auditor';
   const isRosterFull = members.length >= MAX_MEMBERS;
+  const appointableSlots = useMemo(
+    () => ADMIN_SLOTS.filter((s) => s.slotId !== 'slot_pm'),
+    []
+  );
+  const adminRoleByUid = useMemo(() => {
+    const map = new Map<string, AdminRole>();
+    administrators.forEach((a) => {
+      if (a.uid && a.status === 'ACTIVE') map.set(a.uid, a.role);
+    });
+    return map;
+  }, [administrators]);
+
+  const handleCopyInviteLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      setInviteCopied(true);
+      window.setTimeout(() => setInviteCopied(false), 2500);
+    } catch {
+      setActionNotice({ type: 'ok', text: `Share this link so members can sign up: ${window.location.origin}` });
+    }
+  };
+
+  const confirmAppointAdmin = async () => {
+    if (!appointTarget || !isProjectManager) return;
+    const slot = appointableSlots.find((s) => s.slotId === appointSlotId);
+    if (!slot) return;
+    setActionBusy(true);
+    setActionNotice(null);
+    try {
+      await onAppointMemberAsAdmin(appointTarget, slot.slotId, slot.role);
+      setActionNotice({
+        type: 'ok',
+        text: `Appointed ${appointTarget.fullName} as ${slot.role}. They will see the Administrator Dashboard next time they sign in.`,
+      });
+      setAppointTarget(null);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to appoint administrator.',
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   const statusByMemberId = useMemo(
     () => new Map(monthStatuses.map((ms) => [ms.memberId, ms])),
@@ -136,6 +216,14 @@ export function AdminDashboard({
   );
 
   const pendingRequests = useMemo(() => requests.filter((r) => r.status === 'PENDING'), [requests]);
+  const openMemberRequests = useMemo(
+    () => adminRequests.filter((r) => r.status === 'OPEN' || r.status === 'IN_REVIEW'),
+    [adminRequests]
+  );
+  const filteredMemberRequests = useMemo(() => {
+    if (memberReqFilter === 'ALL') return adminRequests;
+    return adminRequests.filter((r) => r.status === memberReqFilter);
+  }, [adminRequests, memberReqFilter]);
   const pendingSignups = useMemo(() => signupRequests.filter((s) => s.status === 'PENDING'), [signupRequests]);
   const totalApprovedBalance =
     settings?.totalApprovedBalance ?? approvedContributions.reduce((s, c) => s + c.amountRwf, 0);
@@ -173,7 +261,7 @@ export function AdminDashboard({
       const status = statusByMemberId.get(m.memberId)?.status || 'UNPAID';
       if (memberStatusFilter !== 'ALL' && status !== memberStatusFilter) return false;
       if (q) {
-        const hay = `${m.memberNumber} ${m.memberId} ${m.fullName} ${m.email}`.toLowerCase();
+        const hay = `${m.memberNumber} ${m.memberId} ${m.fullName} ${m.email} ${m.phone}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -297,10 +385,40 @@ export function AdminDashboard({
     }
   };
 
+  const confirmReplyMemberRequest = async () => {
+    if (!replyTarget) return;
+    if ((replyStatus === 'RESOLVED' || replyStatus === 'DECLINED') && !replyMessage.trim()) {
+      setActionNotice({
+        type: 'err',
+        text: 'Please write a brief response before marking this request as resolved or declined.',
+      });
+      return;
+    }
+    setActionBusy(true);
+    setActionNotice(null);
+    try {
+      await onRespondAdminRequest(replyTarget.requestId, replyStatus, replyMessage.trim());
+      setActionNotice({
+        type: 'ok',
+        text: `Updated request "${replyTarget.subject}" from ${replyTarget.memberName} to ${replyStatus.replace('_', ' ')}.`,
+      });
+      setReplyTarget(null);
+      setReplyMessage('');
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update request.',
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'signups', label: 'Member Sign-Ups', icon: UserCheck, badgeCount: pendingSignups.length },
     { id: 'requests', label: 'Contribution Requests', icon: ClipboardList, badgeCount: pendingRequests.length },
+    { id: 'member_requests', label: 'Requests', icon: MessageSquare, badgeCount: openMemberRequests.length },
     { id: 'members', label: 'Members & Monitoring', icon: Users, badgeCount: unpaidMembers.length },
     { id: 'reports', label: 'Reports & Exports', icon: FileBarChart2 },
     { id: 'audit', label: 'Audit Logs', icon: History },
@@ -311,6 +429,7 @@ export function AdminDashboard({
     overview: 'Executive Overview',
     signups: 'Member Sign-Up Approvals',
     requests: 'Contribution Requests',
+    member_requests: 'Member Requests & Inquiries',
     members: 'Members & Monthly Monitoring',
     reports: 'Financial Reporting',
     audit: 'Immutable Audit Trail',
@@ -349,6 +468,9 @@ export function AdminDashboard({
           </select>
         </div>
       }
+      onUpdateAvatar={onUpdateAvatar}
+      onRemoveAvatar={onRemoveAvatar}
+      onOpenInstallModal={onOpenInstallModal}
       onSignOut={onSignOut}
     >
       {actionNotice && (
@@ -851,6 +973,96 @@ export function AdminDashboard({
             </div>
           )}
 
+          {/* MEMBER REQUESTS & INQUIRIES */}
+          {activeTab === 'member_requests' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto">
+                  {(['OPEN', 'IN_REVIEW', 'RESOLVED', 'DECLINED', 'ALL'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => setMemberReqFilter(status)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        memberReqFilter === status
+                          ? 'bg-white text-navy-900 shadow-sm'
+                          : 'text-slate-600 hover:text-navy-900'
+                      }`}
+                    >
+                      {status === 'ALL'
+                        ? 'All'
+                        : status === 'IN_REVIEW'
+                          ? 'In Review'
+                          : status.charAt(0) + status.slice(1).toLowerCase()}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  {openMemberRequests.length} active · {adminRequests.length} total
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                {filteredMemberRequests.length === 0 ? (
+                  <div className="py-16 text-center px-6">
+                    <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+                    <p className="text-sm font-medium text-slate-700">No member requests match this filter</p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Requests sent by members from their Make Request tab appear here automatically.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {filteredMemberRequests.map((r) => (
+                      <div key={r.requestId} className="p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4 hover:bg-slate-50/60">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <UserAvatar
+                            name={r.memberName}
+                            photoDataUrl={userAvatars[r.memberUid]}
+                            size="md"
+                            className="border-slate-200"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="text-sm font-semibold text-navy-900">{r.subject}</span>
+                              <AdminRequestStatusText status={r.status} />
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              <span className="font-medium text-slate-700">{r.memberName}</span> ({r.memberId}) ·{' '}
+                              {formatAdminRequestCategory(r.category)} · {formatDateTime(r.createdAt)}
+                            </div>
+                            <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                              {r.message}
+                            </p>
+                            {r.adminReply && (
+                              <div className="mt-2 p-3 rounded-lg bg-teal-50/70 border border-teal-200/70 text-xs">
+                                <span className="font-semibold text-teal-900">
+                                  {r.handledByName || 'Admin'} ({r.handledByRole || 'Admin'}):{' '}
+                                </span>
+                                <span className="text-teal-950">{r.adminReply}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyTarget(r);
+                            setReplyStatus(r.status === 'OPEN' ? 'RESOLVED' : r.status);
+                            setReplyMessage(r.adminReply || '');
+                          }}
+                          className="h-9 px-3.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors shrink-0 whitespace-nowrap"
+                        >
+                          {r.adminReply ? 'Update Reply' : 'Respond'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* MEMBERS & MONTHLY MONITORING */}
           {activeTab === 'members' && (
             <div className="space-y-6">
@@ -932,6 +1144,39 @@ export function AdminDashboard({
                 </div>
               </section>
 
+              {/* Invite Members & Share Sign-Up Link Banner */}
+              <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-navy-900">
+                    Invite Members to {PROJECT_NAME} ({members.length} / {MAX_MEMBERS})
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    Anyone can create their own member account using email & password, phone number, or Google.{' '}
+                    {isProjectManager
+                      ? 'As Project Manager, you can appoint any member below as an administrator.'
+                      : 'Only the Project Manager can appoint administrators.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyInviteLink}
+                    className="h-9 px-3.5 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap"
+                  >
+                    {inviteCopied ? 'Invite Link Copied!' : 'Copy Sign-Up Link'}
+                  </button>
+                  {isProjectManager && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('setup')}
+                      className="h-9 px-3.5 text-xs font-medium text-navy-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+                    >
+                      Manual Invite / Roles
+                    </button>
+                  )}
+                </div>
+              </section>
+
               <section className="space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="relative flex-1 max-w-sm">
@@ -940,7 +1185,7 @@ export function AdminDashboard({
                       type="text"
                       value={memberSearch}
                       onChange={(e) => setMemberSearch(e.target.value)}
-                      placeholder="Search member number, name, or email..."
+                      placeholder="Search number, name, email, or phone..."
                       className="w-full h-9 pl-9 pr-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
                     />
                   </div>
@@ -970,7 +1215,7 @@ export function AdminDashboard({
                   {filteredMembers.length === 0 ? (
                     <div className="py-16 text-center text-sm text-slate-500">
                       {members.length === 0
-                        ? 'No members registered yet. Approve sign-ups or add members inside Roles & Setup.'
+                        ? 'No members registered yet. Share the Sign-Up link above so members can create their own accounts.'
                         : 'No members match your search criteria.'}
                     </div>
                   ) : (
@@ -986,6 +1231,9 @@ export function AdminDashboard({
                             </th>
                             <th className="py-3 px-4 whitespace-nowrap">Payment Status</th>
                             <th className="py-3 px-4 whitespace-nowrap">Account Status</th>
+                            {isProjectManager && (
+                              <th className="py-3 px-4 whitespace-nowrap text-right">Role Action</th>
+                            )}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -993,14 +1241,40 @@ export function AdminDashboard({
                             const ms = statusByMemberId.get(m.memberId);
                             const monthVal = ms?.approvedTotal ?? 0;
                             const paymentStatus = ms?.status ?? 'UNPAID';
+                            const currentAdminRole = m.uid ? adminRoleByUid.get(m.uid) : undefined;
+                            const officialAdmin = getOfficialAdminByMemberId(m.memberId);
                             return (
                               <tr key={m.memberId} className="hover:bg-slate-50/70">
                                 <td className="py-3 px-4 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
                                   #{String(m.memberNumber).padStart(2, '0')}
                                 </td>
                                 <td className="py-3 px-4">
-                                  <div className="font-medium text-navy-900">{m.fullName}</div>
-                                  <div className="text-[11px] text-slate-500">{m.email}</div>
+                                  <div className="flex items-center gap-3">
+                                    <UserAvatar
+                                      name={m.fullName}
+                                      photoDataUrl={m.uid ? userAvatars[m.uid] : undefined}
+                                      size="sm"
+                                      className="border-slate-200"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-medium text-navy-900">{m.fullName}</span>
+                                        {currentAdminRole && (
+                                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-navy-900 text-gold-400">
+                                            {currentAdminRole}
+                                          </span>
+                                        )}
+                                        {!currentAdminRole && officialAdmin && officialAdmin.role !== 'Project Manager' && (
+                                          <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                                            Official: {officialAdmin.role}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500">
+                                        {formatContact(m.email, m.phone)}
+                                      </div>
+                                    </div>
+                                  </div>
                                 </td>
                                 <td className="py-3 px-4 font-mono font-semibold text-navy-900 text-right tabular-nums whitespace-nowrap">
                                   {formatRwf(m.totalApprovedContributions)}
@@ -1014,6 +1288,26 @@ export function AdminDashboard({
                                 <td className="py-3 px-4 whitespace-nowrap">
                                   <AccountStatusText status={m.accountStatus} />
                                 </td>
+                                {isProjectManager && (
+                                  <td className="py-3 px-4 text-right whitespace-nowrap">
+                                    {currentAdminRole === 'Project Manager' || officialAdmin?.role === 'Project Manager' ? (
+                                      <span className="text-[11px] text-slate-400">PM</span>
+                                    ) : officialAdmin ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAppointTarget(m);
+                                          setAppointSlotId(officialAdmin.slotId);
+                                        }}
+                                        className="h-8 px-2.5 text-[11px] font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 transition-colors"
+                                      >
+                                        {currentAdminRole ? 'Verified Role' : 'Appoint Role'}
+                                      </button>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400">Member</span>
+                                    )}
+                                  </td>
+                                )}
                               </tr>
                             );
                           })}
@@ -1285,6 +1579,159 @@ export function AdminDashboard({
               >
                 <XCircle className="w-3.5 h-3.5" />
                 {actionBusy ? 'Declining...' : 'Confirm Decline'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Appoint Member as Admin Modal (Project Manager ONLY) */}
+      {appointTarget && isProjectManager && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/60 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-navy-900">
+                Appoint Administrator Role
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAppointTarget(null)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                <div className="font-semibold text-navy-900">{appointTarget.fullName}</div>
+                <div className="text-slate-600 mt-0.5">
+                  {appointTarget.memberId} · {formatContact(appointTarget.email, appointTarget.phone)}
+                </div>
+              </div>
+              <div>
+                <label htmlFor="appoint-role" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Select Administrator Seat
+                </label>
+                <select
+                  id="appoint-role"
+                  value={appointSlotId}
+                  onChange={(e) => setAppointSlotId(e.target.value as AdminSlotId)}
+                  className="w-full h-10 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {appointableSlots.map((slot) => {
+                    const official = getOfficialAdminBySlot(slot.slotId);
+                    return (
+                      <option key={slot.slotId} value={slot.slotId}>
+                        {slot.role} — {official?.fullName || 'Authorized only'}
+                      </option>
+                    );
+                  })}
+                </select>
+                <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
+                  Administrator seats are strictly locked to the 5 official names and roles. Only the Project Manager retains approval and rejection authority.
+                </p>
+              </div>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAppointTarget(null)}
+                className="h-9 px-4 text-xs font-medium text-slate-700 border border-slate-300 bg-white rounded-lg hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={confirmAppointAdmin}
+                className="inline-flex items-center gap-1.5 h-9 px-4 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 disabled:opacity-60"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {actionBusy ? 'Appointing...' : 'Confirm Appointment'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Respond to Member Request Modal */}
+      {replyTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/60 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="font-display text-base font-bold text-navy-900">
+                Respond to Member Request
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReplyTarget(null)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div className="font-semibold text-navy-900">{replyTarget.subject}</div>
+                <div className="text-slate-500">
+                  {replyTarget.memberName} ({replyTarget.memberId}) · {formatAdminRequestCategory(replyTarget.category)}
+                </div>
+                <p className="text-slate-700 pt-1 leading-relaxed whitespace-pre-wrap">
+                  {replyTarget.message}
+                </p>
+              </div>
+              <div>
+                <label htmlFor="reply-status" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Status
+                </label>
+                <select
+                  id="reply-status"
+                  value={replyStatus}
+                  onChange={(e) => setReplyStatus(e.target.value as AdminRequestStatus)}
+                  className="w-full h-10 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  <option value="OPEN">Open</option>
+                  <option value="IN_REVIEW">In Review</option>
+                  <option value="RESOLVED">Resolved</option>
+                  <option value="DECLINED">Declined</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="reply-message" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Admin Response
+                </label>
+                <textarea
+                  id="reply-message"
+                  rows={4}
+                  maxLength={800}
+                  value={replyMessage}
+                  onChange={(e) => setReplyMessage(e.target.value)}
+                  placeholder="Write your reply to this member..."
+                  className="w-full p-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 resize-none"
+                />
+              </div>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setReplyTarget(null)}
+                className="h-9 px-4 text-xs font-medium text-slate-700 border border-slate-300 bg-white rounded-lg hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={confirmReplyMemberRequest}
+                className="h-9 px-4 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 disabled:opacity-60"
+              >
+                {actionBusy ? 'Saving...' : 'Save Response'}
               </button>
             </div>
           </div>

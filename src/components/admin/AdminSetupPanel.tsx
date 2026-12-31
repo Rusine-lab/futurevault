@@ -11,6 +11,7 @@ import {
   formatMemberId,
 } from '../../types/futurevault';
 import { AccountStatusText } from '../StatusText';
+import { getOfficialAdminBySlot } from '../../data/officialAdmins';
 
 interface AdminSetupPanelProps {
   isProjectManager: boolean;
@@ -222,15 +223,24 @@ export function AdminSetupPanel({
                     {assigned && <AccountStatusText status={assigned.status} />}
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">{slot.description}</p>
+                  {getOfficialAdminBySlot(slot.slotId) && (
+                    <div className="text-[11px] text-teal-800 font-medium mt-1">
+                      Authorized official: {getOfficialAdminBySlot(slot.slotId)?.fullName} ({getOfficialAdminBySlot(slot.slotId)?.memberId})
+                    </div>
+                  )}
                   {!isEditing && assigned && (
                     <div className="text-xs text-slate-700 mt-2">
                       <span className="font-medium text-navy-900">{assigned.fullName}</span>
                       <span className="text-slate-400"> · </span>
-                      <span className="font-mono">{assigned.email}</span>
+                      <span className="font-mono">
+                        {assigned.email && assigned.phone
+                          ? `${assigned.email} · ${assigned.phone}`
+                          : assigned.email || assigned.phone || '—'}
+                      </span>
                     </div>
                   )}
                   {!isEditing && !assigned && (
-                    <div className="text-xs text-amber-800 mt-2">Seat unassigned</div>
+                    <div className="text-xs text-amber-800 mt-2">Seat unassigned — appoint any member from the Members tab or assign by email here.</div>
                   )}
                 </div>
 

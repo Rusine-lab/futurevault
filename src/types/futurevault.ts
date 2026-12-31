@@ -22,6 +22,27 @@ export type PaymentStatus = 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';
 
 export type NotificationType = 'SUBMISSION' | 'APPROVED' | 'REJECTED' | 'SYSTEM' | 'REMINDER';
 
+export type AdminRequestCategory =
+  | 'ACCOUNT_UPDATE'
+  | 'CONTRIBUTION_ISSUE'
+  | 'CORRECTION'
+  | 'GENERAL'
+  | 'OTHER';
+
+export type AdminRequestStatus = 'OPEN' | 'IN_REVIEW' | 'RESOLVED' | 'DECLINED';
+
+export const ADMIN_REQUEST_CATEGORIES: { value: AdminRequestCategory; label: string }[] = [
+  { value: 'GENERAL', label: 'General Question / Inquiry' },
+  { value: 'CONTRIBUTION_ISSUE', label: 'Contribution Verification Issue' },
+  { value: 'CORRECTION', label: 'Record or Amount Correction' },
+  { value: 'ACCOUNT_UPDATE', label: 'Account / Contact Update' },
+  { value: 'OTHER', label: 'Other Request' },
+];
+
+export function formatAdminRequestCategory(category: AdminRequestCategory): string {
+  return ADMIN_REQUEST_CATEGORIES.find((c) => c.value === category)?.label || category;
+}
+
 export const PROJECT_NAME = 'FUTUREVAULT';
 export const PROJECT_CLASS = 'S5MS2A';
 export const PROJECT_TAGLINE = 'Your Contributions. Our Progress. One Shared Vision.';
@@ -141,6 +162,11 @@ export function computePaymentStatus(approvedTotal: number): PaymentStatus {
   return 'UNPAID';
 }
 
+export function formatContact(email?: string | null, phone?: string | null): string {
+  if (email && phone) return `${email} · ${phone}`;
+  return email || phone || '—';
+}
+
 export interface ProjectSettings {
   projectName: string;
   className: string;
@@ -164,6 +190,7 @@ export interface Administrator {
   role: AdminRole;
   fullName: string;
   email: string;
+  phone?: string;
   uid: string;
   status: AccountStatus;
   assignedBy: string;
@@ -272,12 +299,14 @@ export interface AuditLog {
 export interface ActiveSession {
   uid: string;
   email: string;
+  phone?: string;
   fullName: string;
   accountType: AccountType;
   adminRole?: AdminRole;
   slotId?: AdminSlotId;
   memberId?: string;
   memberNumber?: number;
+  photoDataUrl?: string;
 }
 
 export interface RegistrationStatus {
@@ -304,3 +333,23 @@ export interface SignupRequest {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface AdminRequest {
+  requestId: string;
+  memberId: string;
+  memberNumber: number;
+  memberName: string;
+  memberUid: string;
+  category: AdminRequestCategory;
+  subject: string;
+  message: string;
+  status: AdminRequestStatus;
+  adminReply: string;
+  handledByUid: string;
+  handledByName: string;
+  handledByRole: string;
+  handledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+

@@ -7,6 +7,9 @@ import {
   Plus,
   Check,
   FileText,
+  MessageSquarePlus,
+  Send,
+  AlertCircle,
 } from 'lucide-react';
 import {
   Bar,
@@ -20,6 +23,9 @@ import {
 } from 'recharts';
 import {
   ActiveSession,
+  ADMIN_REQUEST_CATEGORIES,
+  AdminRequest,
+  AdminRequestCategory,
   AppNotification,
   ApprovedContribution,
   ContributionRequest,
@@ -31,6 +37,7 @@ import {
   PROJECT_NAME,
   ProjectSettings,
   computePaymentStatus,
+  formatAdminRequestCategory,
   formatDateOnly,
   formatDateTime,
   formatMonthLabel,
@@ -38,13 +45,14 @@ import {
 } from '../types/futurevault';
 import { AppShell, NavItem } from './AppShell';
 import { ContributionModal } from './ContributionModal';
-import { PaymentStatusText, RequestStatusText } from './StatusText';
+import { AdminRequestStatusText, PaymentStatusText, RequestStatusText } from './StatusText';
 
 interface MemberDashboardProps {
   session: ActiveSession;
   settings: ProjectSettings | null;
   memberRecord: Member | null;
   requests: ContributionRequest[];
+  adminRequests: AdminRequest[];
   approvedContributions: ApprovedContribution[];
   notifications: AppNotification[];
   selectedMonth: string;
@@ -56,6 +64,14 @@ interface MemberDashboardProps {
     reference: string;
     description: string;
   }) => Promise<void>;
+  onSubmitAdminRequest: (data: {
+    category: AdminRequestCategory;
+    subject: string;
+    message: string;
+  }) => Promise<void>;
+  onUpdateAvatar: (photoDataUrl: string) => Promise<void>;
+  onRemoveAvatar: () => Promise<void>;
+  onOpenInstallModal?: () => void;
   onMarkNotificationRead: (id: string) => Promise<void>;
   onSignOut: () => void;
   loading: boolean;
@@ -66,18 +82,28 @@ export function MemberDashboard({
   settings,
   memberRecord,
   requests,
+  adminRequests,
   approvedContributions,
   notifications,
   selectedMonth,
   onSelectMonth,
   onSubmitContribution,
+  onSubmitAdminRequest,
+  onUpdateAvatar,
+  onRemoveAvatar,
+  onOpenInstallModal,
   onMarkNotificationRead,
   onSignOut,
   loading,
 }: MemberDashboardProps) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'requests' | 'notifications'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'requests' | 'make_request' | 'notifications'>('overview');
   const [modalOpen, setModalOpen] = useState(false);
   const [requestFilter, setRequestFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [reqCategory, setReqCategory] = useState<AdminRequestCategory>('GENERAL');
+  const [reqSubject, setReqSubject] = useState('');
+  const [reqMessage, setReqMessage] = useState('');
+  const [reqBusy, setReqBusy] = useState(false);
+  const [reqNotice, setReqNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const pendingRequests = useMemo(() => requests.filter((r) => r.status === 'PENDING'), [requests]);
   const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
@@ -117,10 +143,51 @@ export function MemberDashboard({
     return requests.filter((r) => r.status === requestFilter);
   }, [requests, requestFilter]);
 
+  const openAdminRequestsCount = useMemo(
+    () => adminRequests.filter((r) => r.status === 'OPEN' || r.status === 'IN_REVIEW').length,
+    [adminRequests]
+  );
+
+  const handleSendAdminRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReqNotice(null);
+    if (reqSubject.trim().length < 2) {
+      setReqNotice({ type: 'err', text: 'Please enter a short subject for your request.' });
+      return;
+    }
+    if (reqMessage.trim().length < 5) {
+      setReqNotice({ type: 'err', text: 'Please write a brief description of your request.' });
+      return;
+    }
+    setReqBusy(true);
+    try {
+      await onSubmitAdminRequest({
+        category: reqCategory,
+        subject: reqSubject.trim(),
+        message: reqMessage.trim(),
+      });
+      setReqSubject('');
+      setReqMessage('');
+      setReqCategory('GENERAL');
+      setReqNotice({
+        type: 'ok',
+        text: 'Your request has been sent to the administrators. You will see their reply here and in Notifications.',
+      });
+    } catch (err) {
+      setReqNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to send your request.',
+      });
+    } finally {
+      setReqBusy(false);
+    }
+  };
+
   const navItems: NavItem[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'history', label: 'Contribution History', icon: History },
-    { id: 'requests', label: 'My Requests', icon: FileText, badgeCount: pendingRequests.length },
+    { id: 'requests', label: 'My Contributions', icon: FileText, badgeCount: pendingRequests.length },
+    { id: 'make_request', label: 'Make Request', icon: MessageSquarePlus, badgeCount: openAdminRequestsCount },
     { id: 'notifications', label: 'Notifications', icon: Bell, badgeCount: unreadCount },
   ];
 
@@ -131,14 +198,19 @@ export function MemberDashboard({
         ? 'Approved Contribution History'
         : activeTab === 'requests'
           ? 'Contribution Requests'
-          : 'Notifications';
+          : activeTab === 'make_request'
+            ? 'Make a Request to Admin'
+            : 'Notifications';
 
   return (
     <AppShell
       session={session}
       navItems={navItems}
       activeTab={activeTab}
-      onSelectTab={(id) => setActiveTab(id as typeof activeTab)}
+      onSelectTab={(id) => {
+        setActiveTab(id as typeof activeTab);
+        setReqNotice(null);
+      }}
       pageTitle={pageTitle}
       pageSubtitle={`Member #${String(session.memberNumber || 0).padStart(2, '0')} · Class ${PROJECT_CLASS} · Minimum monthly contribution: ${formatRwf(MIN_MONTHLY_CONTRIBUTION)}`}
       headerAction={
@@ -152,6 +224,9 @@ export function MemberDashboard({
           <span className="sm:hidden">Submit Request</span>
         </button>
       }
+      onUpdateAvatar={onUpdateAvatar}
+      onRemoveAvatar={onRemoveAvatar}
+      onOpenInstallModal={onOpenInstallModal}
       onSignOut={onSignOut}
     >
       {loading ? (
@@ -531,6 +606,163 @@ export function MemberDashboard({
                 )}
               </div>
             </section>
+          )}
+
+          {activeTab === 'make_request' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden h-fit">
+                <div className="px-6 py-4 border-b border-slate-200">
+                  <h2 className="font-display text-base font-semibold text-navy-900">
+                    Send a Request to Admin
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Need help, a record correction, or have a question? Send it directly to the administrators.
+                  </p>
+                </div>
+                <form onSubmit={handleSendAdminRequest} className="p-6 space-y-4">
+                  {reqNotice && (
+                    <div
+                      role="status"
+                      className={`flex items-start gap-2 p-3 rounded-lg border text-xs ${
+                        reqNotice.type === 'ok'
+                          ? 'bg-teal-50 border-teal-200 text-teal-900'
+                          : 'bg-red-50 border-red-200 text-red-800'
+                      }`}
+                    >
+                      {reqNotice.type === 'ok' ? (
+                        <Check className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                      )}
+                      <span>{reqNotice.text}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="admin-req-cat" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Request Type
+                    </label>
+                    <select
+                      id="admin-req-cat"
+                      value={reqCategory}
+                      onChange={(e) => setReqCategory(e.target.value as AdminRequestCategory)}
+                      className="w-full h-10 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    >
+                      {ADMIN_REQUEST_CATEGORIES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="admin-req-subject" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Subject
+                    </label>
+                    <input
+                      id="admin-req-subject"
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={reqSubject}
+                      onChange={(e) => setReqSubject(e.target.value)}
+                      placeholder="Short summary of your request..."
+                      className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="admin-req-msg" className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Message Details
+                    </label>
+                    <textarea
+                      id="admin-req-msg"
+                      rows={5}
+                      required
+                      maxLength={800}
+                      value={reqMessage}
+                      onChange={(e) => setReqMessage(e.target.value)}
+                      placeholder="Explain clearly what you need assistance with..."
+                      className="w-full p-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 resize-none"
+                    />
+                    <div className="text-[11px] text-slate-400 text-right mt-1 tabular-nums">
+                      {reqMessage.length} / 800
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={reqBusy}
+                    className="w-full inline-flex items-center justify-center gap-2 h-10 px-4 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 disabled:opacity-60 transition-colors"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {reqBusy ? 'Sending Request...' : 'Send Request to Admin'}
+                  </button>
+                </form>
+              </section>
+
+              <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-navy-900">
+                      My Requests & Admin Replies
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Track status and responses from Class {PROJECT_CLASS} administrators.
+                    </p>
+                  </div>
+                  <span className="font-mono text-xs text-slate-500 tabular-nums">
+                    {adminRequests.length} total
+                  </span>
+                </div>
+
+                {adminRequests.length === 0 ? (
+                  <div className="py-16 text-center px-6">
+                    <MessageSquarePlus className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+                    <p className="text-sm font-medium text-slate-700">No requests sent yet</p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Use the form on the left to reach out to the administrators anytime.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {adminRequests.map((r) => (
+                      <div key={r.requestId} className="p-5 space-y-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-navy-900">{r.subject}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {formatAdminRequestCategory(r.category)} · {formatDateTime(r.createdAt)}
+                            </div>
+                          </div>
+                          <AdminRequestStatusText status={r.status} />
+                        </div>
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                          {r.message}
+                        </p>
+                        {r.adminReply && (
+                          <div className="mt-2 p-3.5 rounded-lg bg-teal-50/70 border border-teal-200/80 text-xs">
+                            <div className="font-semibold text-teal-900">
+                              Response from {r.handledByName || 'Administrator'}
+                              {r.handledByRole ? ` (${r.handledByRole})` : ''}
+                            </div>
+                            <p className="text-teal-950 mt-1 leading-relaxed whitespace-pre-wrap">
+                              {r.adminReply}
+                            </p>
+                            {r.handledAt && (
+                              <div className="text-[10px] text-teal-700/80 mt-1.5 tabular-nums">
+                                {formatDateTime(r.handledAt)}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
           )}
 
           {activeTab === 'notifications' && (
